@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JVVNL Cash Memo Portal — Detailed Project Report</title>
+<style>
+  @page { size: A4; margin: 12mm; }
+  body { font-family: 'Segoe UI', Calibri, Arial, sans-serif; font-size: 10.5pt; line-height: 1.42; color: #1e293b; max-width: 210mm; margin: 0 auto; padding: 10mm 14mm 18mm; }
+  h1 { font-size: 17pt; color: #0f2344; border-bottom: 3px solid #c9921a; padding-bottom: 8px; margin-top: 0; }
+  h2 { font-size: 12pt; color: #0f2344; margin-top: 22px; page-break-after: avoid; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
+  h3 { font-size: 11pt; color: #334155; margin: 14px 0 8px; page-break-after: avoid; }
+  .meta { font-size: 10pt; color: #475569; background: #f8fafc; padding: 10px 12px; border-radius: 6px; border-left: 4px solid #0f2344; margin-bottom: 16px; }
+  .toc { background: #f1f5f9; padding: 12px 14px; border-radius: 8px; margin: 12px 0 20px; font-size: 10pt; }
+  .toc ul { margin: 6px 0; padding-left: 18px; }
+  table.files { width: 100%; border-collapse: collapse; font-size: 9.5pt; margin: 8px 0 16px; }
+  table.files th, table.files td { border: 1px solid #cbd5e1; padding: 5px 7px; vertical-align: top; text-align: left; }
+  table.files th { background: #e2e8f0; font-weight: 600; }
+  table.files td:first-child { font-family: Consolas, monospace; font-size: 9pt; white-space: nowrap; }
+  pre.dfd { font-family: Consolas, 'Courier New', monospace; font-size: 8.5pt; line-height: 1.28; background: #f8fafc; border: 1px solid #e2e8f0; padding: 12px 14px; border-radius: 8px; overflow-x: auto; margin: 10px 0; white-space: pre; }
+  .flow-box { border: 1px solid #94a3b8; border-radius: 8px; padding: 10px 12px; margin: 10px 0; background: #fff; }
+  .flow-box ol { margin: 6px 0; padding-left: 18px; }
+  .note { font-size: 9.5pt; color: #64748b; font-style: italic; }
+  ul.tight li { margin: 3px 0; }
+  @media print {
+    body { padding: 0; }
+    h2 { break-before: auto; }
+    pre.dfd { white-space: pre-wrap; word-break: break-word; }
+  }
+</style>
+</head>
+<body>
+
+<h1>JVVNL Cash Memo Portal<br><span style="font-weight:600;font-size:13pt;color:#334155">Detailed Project Report (DPR)</span></h1>
+
+<div class="meta">
+  <strong>Subject:</strong> Technical documentation — file inventory, dataflows, operational workflows.<br>
+  <strong>Application path:</strong> <code>/jvvnl/</code> (Apache + PHP + MySQL, LAN deployment).<br>
+  <strong>Document date:</strong> April 2026 · <strong>Version:</strong> 1.0<br>
+  <strong>Companion document:</strong> <code>JVVNL_Deployment_DPR.html</code> / <code>.pdf</code> — installation &amp; deployment focus.
+</div>
+
+<div class="toc">
+  <strong>Contents</strong>
+  <ul>
+    <li><a href="#s1">1. Purpose &amp; scope</a></li>
+    <li><a href="#s2">2. Context diagram (system boundary)</a></li>
+    <li><a href="#s3">3. Dataflow overview</a></li>
+    <li><a href="#s4">4. Subsystem dataflows</a></li>
+    <li><a href="#s5">5. Operational workflows by role</a></li>
+    <li><a href="#s6">6. File inventory (every file — brief description)</a></li>
+    <li><a href="#s7">7. Major data entities (MySQL)</a></li>
+    <li><a href="#s8">8. Cross-cutting behaviour</a></li>
+  </ul>
+</div>
+
+<h2 id="s1">1. Purpose &amp; scope</h2>
+<p>This report complements the Deployment DPR: it enumerates project files without source code, explains how data moves between user actions, PHP scripts, and the database, and documents day-to-day workflows (cash memos, WIM, contractors, budget, administration). It is intended for handover, audit, and training.</p>
+
+<h2 id="s2">2. Context diagram (system boundary)</h2>
+<p class="note">ASCII diagram — renders in browser print/PDF without external diagram tools.</p>
+<pre class="dfd">
+                         ╔══════════════════════════════════════════════════════════╗
+                         ║              JVVNL intranet / office LAN                  ║
+                         ║                                                          ║
+   ┌─────────────┐ HTTP   ║   ┌─────────────┐    ┌────────────┐    ┌────────────┐  ║
+   │  Officers   │◀──────▶║   │   Apache    │◀──▶│ PHP pages  │◀──▶│  MySQL     │  ║
+   │  Clerks/JE  │  /jvvnl/ ║   │   (mod_php) │    │ + includes │    │ jvvnl_cash │  ║
+   │  Cashier    │        ║   └─────────────┘    └────────────┘    └────────────┘  ║
+   │  AO / SE    │        ║         │                    │                 │        ║
+   └─────────────┘        ║         └────────── static: assets (CSS/JS) ─────────     ║
+        │                 ║                                                          ║
+        │                 ║   Optional: SMTP (office mail) ← mailer.php + settings  ║
+        └─ browser        ╚══════════════════════════════════════════════════════════╝
+          print/PDF
+
+   External actors: bank (cheque/UTR references entered manually); no live bank API.
+</pre>
+
+<h2 id="s3">3. Dataflow overview</h2>
+<h3>3.1 Level 0 — major information flows</h3>
+<pre class="dfd">
+  User form POST ──► verify_csrf + session role check ──► PDO (INSERT/UPDATE)
+         ▲                                                      │
+         │                                                      ▼
+    HTML response ◀── template (header/footer) ◀── fetch from MySQL ◀──┘
+
+  AJAX (fetch/XHR): ajax_budget.php, ajax_wim_preview.php, attendance_lookup.php
+        ──► JSON to browser for live budget / WIM serial / attendance hint
+</pre>
+
+<h3>3.2 Read path (typical list screen)</h3>
+<pre class="dfd">
+  Browser GET list.php ─► auth.php loads session ─► SQL SELECT + filters ─► HTML table
+</pre>
+
+<h2 id="s4">4. Subsystem dataflows</h2>
+
+<h3>4.1 Cash memo subsystem</h3>
+<pre class="dfd">
+ [new_memo / edit_memo] ──POST──► cash_memos (+ memo_budget_lines if used)
+        │
+        ├─► ajax_budget.php ◄── budget_heads, budget_allotments, cash_memos (provisional+disbursed)
+        │
+        └─► [memo_list] ◄── SELECT … filter by status / FY / archive
+
+ [cashier.php] ──POST──► memo_status provisional→disbursed, disbursed_at, ref fields
+ [print_memo.php] ──GET id──► SELECT memo + user join ──► A4 HTML for print/PDF
+</pre>
+
+<h3>4.2 WIM subsystem</h3>
+<pre class="dfd">
+ [new_wim] ──POST──► wim_memos + optional PDF ──► uploads/wim_materials (via wim_material_estimate)
+ [wim_list] ──► approve/issue/reject ──► UPDATE wim_memos status + timestamps
+ [print_wim] ──► read-only view + embedded PDF iframe when attached
+ [complete_post_setup] ──► ensures wim_memos schema + technical_metadata column
+</pre>
+
+<h3>4.3 Contractor payment memos</h3>
+<pre class="dfd">
+ [contractor_memo_new] ──POST──► contractor_payment_memos (deductions, net, OSL flag)
+ [contractor_memo_list / print] ──► filter, export, print route
+</pre>
+
+<h3>4.4 Admin &amp; tools</h3>
+<pre class="dfd">
+ [admin/*] ──► users, subdivisions, budget_heads, allotments, backup SQL, fy_rollover, audit_log read
+ [query_editor] ──► raw SQL (admin) ──► result grid or row count
+ [Line Estimator] ──► JS vm_* + api/save_estimate.php ──► vm_estimates (admin only)
+</pre>
+
+<h2 id="s5">5. Operational workflows by role</h2>
+
+<h3>5.1 Clerk / JOA / JE — cash memo draft</h3>
+<div class="flow-box">
+  <ol>
+    <li>Open <strong>New Cash Memo</strong> — select subdivision, budget head, amount, payment mode.</li>
+    <li><strong>Budget check</strong> uses <code>ajax_budget.php</code> (pending memos do not reserve budget; provisional/disbursed do).</li>
+    <li>Submit — row in <code>cash_memos</code> with status <code>pending</code> (or route to multi-line flows as implemented).</li>
+    <li><strong>Edit</strong> (AO/Admin, pending only) via <code>edit_memo.php</code>; changes audited.</li>
+  </ol>
+</div>
+
+<h3>5.2 AO — approval path to cashier</h3>
+<div class="flow-box">
+  <ol>
+    <li>List/search memos — <code>memo_list.php</code>.</li>
+    <li>Move to <strong>provisional</strong> when appropriate (business rule in app).</li>
+    <li>Cashier opens <code>cashier.php</code>, verifies payment instrument details if Cheque/RTGS.</li>
+    <li><strong>Disburse</strong> — status <code>disbursed</code>, references recorded.</li>
+  </ol>
+</div>
+
+<h3>5.3 Cashier — exclusive panel</h3>
+<div class="flow-box">
+  <p>Cashier role redirected to <code>cashier.php</code>; disburses provisional memos; no access to admin configuration.</p>
+</div>
+
+<h3>5.4 WIM — identification to store issue</h3>
+<div class="flow-box">
+  <ol>
+    <li>Create <code>new_wim.php</code> — generates WIM number from subdivision + serial + FY.</li>
+    <li>Pending → (AO workflow) <strong>Approved</strong> → <strong>Issued</strong> with store reference on <code>wim_list.php</code>.</li>
+    <li>Optional <strong>material estimate PDF</strong> stored on server; served through <code>wim_attachment.php</code>.</li>
+  </ol>
+</div>
+
+<h3>5.5 Contractor / vendor memo</h3>
+<div class="flow-box">
+  <ol>
+    <li><code>contractor_memo_new.php</code> captures work, deductions, GST/TDS/PF lines, liability type (current vs OSL).</li>
+    <li>List, filter, print — <code>contractor_memo_list.php</code> / <code>contractor_memo_print.php</code>.</li>
+  </ol>
+</div>
+
+<h3>5.6 SE — read-only circle view</h3>
+<div class="flow-box">
+  <p><code>se_dashboard.php</code>, memos list, budget, reports — no create/delete/admin system settings.</p>
+</div>
+
+<h3>5.7 Admin — system configuration</h3>
+<div class="flow-box">
+  <ol>
+    <li>Users, subdivisions, budget heads, per-subdivision allotments.</li>
+    <li><code>backup.php</code> — mysqldump-style export; <code>fy_rollover.php</code> — archive + FY transition.</li>
+    <li><code>audit_log.php</code> — review <code>audit()</code> events.</li>
+    <li><code>query_editor.php</code> — SQL (with optional write flag).</li>
+    <li><strong>Line Estimator</strong> — <code>admin/line_estimator.php</code>; rates in browser storage; saves to <code>vm_estimates</code>.</li>
+  </ol>
+</div>
+
+<h2 id="s6">6. File inventory (every file — brief description)</h2>
+<p class="note">Paths relative to <code>jvvnl/</code>. No source code reproduced here.</p>
+
+<table class="files">
+<tr><th>Path</th><th>Description</th></tr>
+<tr><td colspan="2"><strong>Document root — entry &amp; navigation</strong></td></tr>
+<tr><td>index.php</td><td>Entry point: redirects to dashboard or login according to session.</td></tr>
+<tr><td>login.php</td><td>Authentication form; validates user against <code>users</code> table; starts session.</td></tr>
+<tr><td>logout.php</td><td>Ends session and redirects to login.</td></tr>
+<tr><td>dashboard.php</td><td>Role-aware home: KPIs, links to memo/WIM counts and shortcuts.</td></tr>
+<tr><td>complete_post_setup.php</td><td>One-time helper: ensures WIM table, PDF column, technical_metadata, vm_estimates (idempotent).</td></tr>
+<tr><td colspan="2"><strong>Cash memos</strong></td></tr>
+<tr><td>new_memo.php</td><td>Create cash memo form, budget validation hooks, attendance hint where applicable.</td></tr>
+<tr><td>edit_memo.php</td><td>Edit pending memos (AO/Admin); recalculates words, audit trail.</td></tr>
+<tr><td>memo_list.php</td><td>Searchable register; filters; archive toggle; delete pending; links to print.</td></tr>
+<tr><td>print_memo.php</td><td>Printable A4 memo layout; cheque/UTR fields; browser PDF via print.</td></tr>
+<tr><td>ajax_budget.php</td><td>JSON API: available budget for subdivision + budget head (+ memo_type for WIM checks).</td></tr>
+<tr><td>cashier.php</td><td>Cashier-only disbursement workspace; provisional → disbursed.</td></tr>
+<tr><td colspan="2"><strong>WIM</strong></td></tr>
+<tr><td>new_wim.php</td><td>Create WIM; generates number; inserts <code>wim_memos</code>; optional PDF upload.</td></tr>
+<tr><td>edit_wim.php</td><td>Edit pending WIM only; refresh amounts/words; PDF replace/remove.</td></tr>
+<tr><td>wim_list.php</td><td>WIM register; search; approve/issue/reject; archive view when enabled.</td></tr>
+<tr><td>print_wim.php</td><td>WIM print layout; optional embedded estimate PDF viewer.</td></tr>
+<tr><td>wim_attachment.php</td><td>Serves uploaded material estimate PDF securely by WIM id.</td></tr>
+<tr><td>ajax_wim_preview.php</td><td>JSON: next serial / preview data for new WIM by subdivision + FY.</td></tr>
+<tr><td colspan="2"><strong>Contractor payment memos</strong></td></tr>
+<tr><td>contractor_memo_new.php</td><td>Large form: contractor, deductions, GST lines, net pay, liability type.</td></tr>
+<tr><td>contractor_memo_list.php</td><td>Listing, filters, export hooks, links to print.</td></tr>
+<tr><td>contractor_memo_print.php</td><td>Print-oriented layout for contractor memo.</td></tr>
+<tr><td colspan="2"><strong>Budget &amp; reporting</strong></td></tr>
+<tr><td>budget.php</td><td>Budget head overview; utilisation vs memos.</td></tr>
+<tr><td>subdivision_dashboard.php</td><td>Per-subdivision / circle stats including WIM usage.</td></tr>
+<tr><td>reports.php</td><td>Reports and CSV/export options for memos and WIM as implemented.</td></tr>
+<tr><td>se_dashboard.php</td><td>SE read-only circle summary.</td></tr>
+<tr><td colspan="2"><strong>Attendance (auxiliary)</strong></td></tr>
+<tr><td>attendance_lookup.php</td><td>JSON lookup for attendance modal hints (auth required).</td></tr>
+<tr><td colspan="2"><strong>Audit &amp; SQL tool</strong></td></tr>
+<tr><td>audit_log.php</td><td>Displays audit_log records; CSV export.</td></tr>
+<tr><td>query_editor.php</td><td>Admin SQL runner; quick-query buttons; optional write permission.</td></tr>
+<tr><td colspan="2"><strong>Admin screens</strong></td></tr>
+<tr><td>admin/index.php</td><td>Simple admin landing or redirect.</td></tr>
+<tr><td>admin/users.php</td><td>User CRUD, activate/deactivate, password change.</td></tr>
+<tr><td>admin/subdivisions.php</td><td>Subdivision master maintenance.</td></tr>
+<tr><td>admin/budget_heads.php</td><td>Budget head codes and names.</td></tr>
+<tr><td>admin/budget_allot.php</td><td>Per-subdivision, per-head, per-FY allotment entry.</td></tr>
+<tr><td>admin/backup.php</td><td>Database backup download and log under backups/.</td></tr>
+<tr><td>admin/fy_rollover.php</td><td>Financial year rollover; archive path; logging.</td></tr>
+<tr><td>admin/biometric.php</td><td>Attendance CSV import UI (references attendance records).</td></tr>
+<tr><td>admin/settings.php</td><td>App settings stored in app_settings (e.g. mail toggles).</td></tr>
+<tr><td>admin/line_estimator.php</td><td>Admin page hosting VidyutMitra-style Line Estimator UI and scripts.</td></tr>
+<tr><td>admin/estimator_tab.php</td><td>Estimator HTML fragment; include-guarded; no logic when accessed alone.</td></tr>
+<tr><td>admin/estimator_history.php</td><td>JSON list of saved vm_estimates rows for admin UI.</td></tr>
+<tr><td colspan="2"><strong>API (JSON)</strong></td></tr>
+<tr><td>api/save_estimate.php</td><td>POST JSON: persists Line Estimator run to vm_estimates (admin session).</td></tr>
+<tr><td colspan="2"><strong>Configuration</strong></td></tr>
+<tr><td>config/db.php</td><td>MySQL constants, PDO factory get_db(), connection fallback helpers.</td></tr>
+<tr><td>config/mail_config.php</td><td>Static mail defaults; superseded by DB settings where merged.</td></tr>
+<tr><td colspan="2"><strong>Includes</strong></td></tr>
+<tr><td>includes/auth.php</td><td>Session bootstrap; login requirement helpers; role gates.</td></tr>
+<tr><td>includes/functions.php</td><td>Formatting, CSRF, budget maths, audit(), flash messages, FY helpers.</td></tr>
+<tr><td>includes/header.php</td><td>HTML shell: sidebar navigation by role; active link highlighting.</td></tr>
+<tr><td>includes/footer.php</td><td>Closing main, layout script for mobile sidebar, portal attribution line.</td></tr>
+<tr><td>includes/mailer.php</td><td>Optional email send; does not block core flows on failure.</td></tr>
+<tr><td>includes/wim_material_estimate.php</td><td>PDF upload validation, storage path, delete/replace helpers for WIM.</td></tr>
+<tr><td>includes/wim_memo_fragment.php</td><td>Reusable HTML fragment for embedding WIM-related UI blocks.</td></tr>
+<tr><td>includes/wim_technical_metadata.php</td><td>Returns fixed ledger text for WIM technical_metadata column (query-only).</td></tr>
+<tr><td colspan="2"><strong>Assets — styles</strong></td></tr>
+<tr><td>assets/style.css</td><td>Main application theme, layout, tables, responsive/mobile sidebar section.</td></tr>
+<tr><td>assets/print.css</td><td>Print-specific overrides for memo/WIM pages.</td></tr>
+<tr><td>assets/css/vm_estimator.css</td><td>Scoped styles for Line Estimator under .vm-est.</td></tr>
+<tr><td colspan="2"><strong>Assets — Line Estimator (client-side only)</strong></td></tr>
+<tr><td>assets/js/vm_rates.js</td><td>Default material rates and localStorage merge.</td></tr>
+<tr><td>assets/js/vm_calc.js</td><td>Reverse BOQ calculation and section breakdown.</td></tr>
+<tr><td>assets/js/vm_modal.js</td><td>Rate editor modal: tabs, search, persist rates.</td></tr>
+<tr><td>assets/js/vm_ui.js</td><td>Form wiring, render results, save, history table, BOQ copy.</td></tr>
+<tr><td colspan="2"><strong>Setup &amp; migrations (run then remove on server)</strong></td></tr>
+<tr><td>setup.php</td><td>Full v3 schema creation + seed users/subdivisions/budget heads.</td></tr>
+<tr><td>migrate.php</td><td>Legacy v2 upgrades: cashier role, columns on cash_memos, allotments.</td></tr>
+<tr><td>migrate_v3.php</td><td>Broad ALTER/CREATE for enhancements on older DBs.</td></tr>
+<tr><td>migrate_wim.php</td><td>Creates wim_memos if missing.</td></tr>
+<tr><td>migrate_wim_material_estimate.php</td><td>Adds material_estimate_pdf column on wim_memos.</td></tr>
+<tr><td>migrate_wim_technical_metadata.php</td><td>Adds technical_metadata + backfill (subset of complete_post_setup).</td></tr>
+<tr><td>migrate_vm_estimates.php</td><td>Creates vm_estimates table for Line Estimator.</td></tr>
+<tr><td>setup_extra.sql</td><td>Optional supplementary SQL reference (manual use).</td></tr>
+<tr><td colspan="2"><strong>Documentation &amp; tooling (repo)</strong></td></tr>
+<tr><td>docs/JVVNL_Deployment_DPR.html</td><td>Deployment-focused DPR (HTML source).</td></tr>
+<tr><td>docs/JVVNL_Deployment_DPR.pdf</td><td>Optional PDF export (browser print or <code>tools/build_dpr_pdf.ps1</code>).</td></tr>
+<tr><td>docs/JVVNL_Detailed_Project_Report.html</td><td>This detailed report (HTML source).</td></tr>
+<tr><td>docs/JVVNL_Detailed_Project_Report.pdf</td><td>Optional PDF export (browser print or script with <code>-BaseName JVVNL_Detailed_Project_Report</code>).</td></tr>
+<tr><td>README_HTTPS.txt</td><td>Notes for enabling HTTPS / self-signed on LAN.</td></tr>
+<tr><td>SETUP_WINDOWS.bat</td><td>Optional Windows helper for copy/setup (see script header).</td></tr>
+<tr><td>ENABLE_HTTPS.bat</td><td>Optional helper to enable SSL in local Apache.</td></tr>
+<tr><td>RESET_XAMPP_MYSQL_FRESH_DATA.bat</td><td>Developer/reset helper for MySQL data directory (use with extreme care).</td></tr>
+<tr><td colspan="2"><strong>Uploads</strong></td></tr>
+<tr><td>uploads/wim_materials/.htaccess</td><td>Apache rules limiting direct script execution in upload directory.</td></tr>
+</table>
+
+<table class="files">
+<tr><th>Path (repo root, not under <code>jvvnl/</code>)</th><th>Description</th></tr>
+<tr><td>tools/build_dpr_pdf.ps1</td><td>Windows script: HTML → PDF via Edge headless; <code>-BaseName</code> selects which DPR to print.</td></tr>
+<tr><td>tools/php_lint_all.ps1</td><td>Runs <code>php -l</code> on all <code>jvvnl/**/*.php</code> for syntax regression checks.</td></tr>
+<tr><td>TEST_RESULTS_PHP_LINT.txt</td><td>Optional log output from a full PHP lint run (if generated in the repo).</td></tr>
+<tr><td>README.md</td><td>Top-level project README: install, roles, layout, links to DPR documents.</td></tr>
+</table>
+<p class="note">Keep the <code>tools/</code> and <code>docs/*.html</code> deliverables <strong>outside</strong> a public URL if the web server is pointed only at <code>jvvnl/</code>; PDFs in <code>jvvnl/docs/</code> are static and safe to serve or to copy for record-keeping only.</p>
+
+<h2 id="s7">7. Major data entities (MySQL)</h2>
+<ul class="tight">
+  <li><strong>users</strong> — accounts, roles, bcrypt passwords.</li>
+  <li><strong>subdivisions</strong>, <strong>budget_heads</strong>, <strong>budget_allotments</strong> — master and FY-scoped allotments.</li>
+  <li><strong>cash_memos</strong> — AO memos; status drives budget consumption with provisional/disbursed.</li>
+  <li><strong>memo_budget_lines</strong> — optional multi-line split per memo.</li>
+  <li><strong>contractor_payment_memos</strong> — vendor payments and deduction breakdown.</li>
+  <li><strong>wim_memos</strong> — WIM lifecycle; optional PDF path and technical_metadata.</li>
+  <li><strong>audit_log</strong> — append-only administrative and workflow events.</li>
+  <li><strong>attendance_records</strong> — imported attendance rows for UI hints.</li>
+  <li><strong>app_settings</strong> — key/value configuration (mail, etc.).</li>
+  <li><strong>vm_estimates</strong> — saved Line Estimator runs (admin tool).</li>
+</ul>
+
+<h2 id="s8">8. Cross-cutting behaviour</h2>
+<ul class="tight">
+  <li><strong>Session:</strong> PHP session holds user id, name, role; every protected page includes auth.</li>
+  <li><strong>CSRF:</strong> POST forms use tokens from <code>functions.php</code>; verified on mutating actions.</li>
+  <li><strong>Audit:</strong> <code>audit()</code> writes to <code>audit_log</code> on logins, memo/WIM changes, admin actions.</li>
+  <li><strong>Financial year:</strong> Derived from configured FY start month and used in numbering and reports.</li>
+  <li><strong>No cloud dependency:</strong> Designed for offline LAN; mail is optional.</li>
+</ul>
+
+<p style="margin-top:24px;font-size:10pt;color:#64748b">— End of Detailed Project Report —</p>
+
+</body>
+</html>
