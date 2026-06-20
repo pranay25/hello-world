@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JVVNL Cash Memo Portal — Deployment &amp; Project Report (DPR)</title>
+<style>
+  @page { size: A4; margin: 14mm; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', Calibri, Arial, sans-serif;
+    font-size: 11pt;
+    line-height: 1.45;
+    color: #1a1a1a;
+    max-width: 210mm;
+    margin: 0 auto;
+    padding: 12mm 16mm 20mm;
+  }
+  h1 {
+    font-size: 18pt;
+    color: #0f2344;
+    border-bottom: 3px solid #c9921a;
+    padding-bottom: 8px;
+    margin-top: 0;
+  }
+  h2 {
+    font-size: 13pt;
+    color: #0f2344;
+    margin-top: 18px;
+    margin-bottom: 8px;
+    page-break-after: avoid;
+  }
+  h3 { font-size: 11pt; margin: 12px 0 6px; color: #334155; }
+  p, li { margin: 6px 0; }
+  ul { padding-left: 20px; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 10pt;
+    margin: 10px 0;
+  }
+  th, td {
+    border: 1px solid #cbd5e1;
+    padding: 6px 8px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th { background: #f1f5f9; font-weight: 600; }
+  .meta {
+    font-size: 10pt;
+    color: #475569;
+    margin-bottom: 16px;
+    padding: 10px 12px;
+    background: #f8fafc;
+    border-radius: 6px;
+    border-left: 4px solid #0f2344;
+  }
+  .cover-badge {
+    display: inline-block;
+    background: linear-gradient(135deg, #c9921a, #f0b429);
+    color: #0f2344;
+    font-weight: 700;
+    padding: 4px 12px;
+    border-radius: 6px;
+    font-size: 10pt;
+    margin-bottom: 12px;
+  }
+  .sig {
+    margin-top: 28px;
+    padding-top: 14px;
+    border-top: 1px solid #e2e8f0;
+    font-size: 10pt;
+    color: #475569;
+  }
+  code { font-family: Consolas, monospace; font-size: 9.5pt; background: #f1f5f9; padding: 1px 5px; border-radius: 3px; }
+  .note { font-size: 10pt; color: #64748b; font-style: italic; }
+  @media print {
+    body { padding: 0; }
+    a { color: inherit; text-decoration: none; }
+  }
+</style>
+</head>
+<body>
+
+<span class="cover-badge">INTERNAL — AO JHALAWAR</span>
+<h1>JVVNL Cash Memo Portal<br><span style="font-size:14pt;font-weight:600;color:#334155">Deployment &amp; Project Report (DPR)</span></h1>
+
+<div class="meta">
+  <strong>Organisation:</strong> Jaipur Vidyut Vitran Nigam Limited (JVVNL) — Circle / AO Office, Jhalawar<br>
+  <strong>Application:</strong> Offline LAN web portal (<code>/jvvnl/</code>) — Cash memos, WIM, contractor payments, budget, reports, admin<br>
+  <strong>Document date:</strong> 19 April 2026<br>
+  <strong>Report version:</strong> 1.0<br>
+  <strong>Classification:</strong> Operational documentation / handover
+</div>
+
+<h2>1. Executive summary</h2>
+<p>
+  This document describes the delivered <strong>JVVNL Cash Memo Portal (v3)</strong>: a browser-based system for digitising cash memo workflows,
+  Work Identification Memos (WIM), subdivision budgets, contractor/vendor payment memos, audit logging, FY rollover, backups, and administrative tools.
+  The deployment target is <strong>Apache + PHP 8.x + MySQL 8</strong> (e.g. XAMPP on Windows), <strong>LAN-only</strong>, with no dependency on public internet at runtime.
+</p>
+<p class="note">
+  A single post-setup routine (<code>complete_post_setup.php</code>) completes optional modules (WIM attachments column, ledger metadata column, Line Estimator table)
+  after the main <code>setup.php</code> schema seeding so a <strong>fresh HTDOCS copy</strong> can reach full functionality with two browser steps.
+</p>
+
+<h2>2. Scope of delivery</h2>
+<ul>
+  <li><strong>Cash memos:</strong> AO numbering, budget heads, provisional / disbursement workflow, cheque &amp; RTGS-NEFT fields, edit (pending), print/PDF via browser.</li>
+  <li><strong>WIM:</strong> Register, approval/issue workflow, PDF attachment for material estimate, print view.</li>
+  <li><strong>Contractor payment memos:</strong> Vendor billing, deductions, OSL/current liability, multi-line budget support where implemented.</li>
+  <li><strong>Budget &amp; subdivisions:</strong> Budget heads, subdivision allotments, dashboards (AO / SE read-only).</li>
+  <li><strong>Administration:</strong> Users, subdivisions, budget heads/allotment, backup, FY rollover, audit log, SQL query editor (admin), optional mail settings.</li>
+  <li><strong>Line Estimator (admin):</strong> VidyutMitra-style reverse BOQ tool — isolated UI and <code>vm_estimates</code> table (does not alter cash memo core tables).</li>
+  <li><strong>Security baseline:</strong> CSRF on POST forms, session auth by role, audit hooks on key actions.</li>
+</ul>
+
+<h2>3. Technical architecture</h2>
+<table>
+  <tr><th>Layer</th><th>Technology</th></tr>
+  <tr><td>Web server</td><td>Apache 2.4 (e.g. XAMPP)</td></tr>
+  <tr><td>Application</td><td>PHP 8.0+ (UTF-8), server-rendered pages + JSON endpoints</td></tr>
+  <tr><td>Database</td><td>MySQL 8.0 (<code>utf8mb4</code>)</td></tr>
+  <tr><td>Client</td><td>Modern browsers; responsive layout + sidebar navigation</td></tr>
+  <tr><td>Paths</td><td>Hard-coded prefix <code>/jvvnl/</code> — deploy folder must be <code>htdocs/jvvnl/</code> or equivalent virtual host mapping</td></tr>
+</table>
+
+<h2>4. Fresh deployment (empty machine)</h2>
+<h3>4.1 Prerequisites</h3>
+<ul>
+  <li>XAMPP (or equivalent): <strong>Apache</strong> and <strong>MySQL</strong> running.</li>
+  <li>Copy the project so that <code>index.php</code> resolves to <code>http://localhost/jvvnl/index.php</code>.</li>
+  <li>Edit <code>jvvnl/config/db.php</code> if DB name, user, password, or MySQL <strong>port</strong> differs from defaults (<code>jvvnl_cash</code>, <code>root</code>, empty password, port <code>3306</code>).</li>
+</ul>
+
+<h3>4.2 Database bootstrap (two steps)</h3>
+<ol>
+  <li>Open <strong><code>http://localhost/jvvnl/setup.php</code></strong> once. This creates database <code>jvvnl_cash</code>, core tables, seed users, subdivisions, budget heads, directories <code>backups/</code> and <code>logs/</code>.</li>
+  <li>Open <strong><code>http://localhost/jvvnl/complete_post_setup.php</code></strong> once. This idempotently ensures: <code>wim_memos</code>, WIM PDF column, <code>technical_metadata</code> ledger column (backfilled), and <code>vm_estimates</code> for the Line Estimator.</li>
+</ol>
+<p><strong>Then delete</strong> from the server: <code>setup.php</code> and <code>complete_post_setup.php</code> (same security hygiene as legacy <code>migrate_*.php</code> scripts).</p>
+
+<h3>4.3 Default logins (change before production)</h3>
+<p>Defined in <code>setup.php</code> — see README. Example admin: <code>portal_admin</code> / <code>admin@jvvnl</code>.</p>
+
+<h2>5. Upgrade from older schema (not a fresh install)</h2>
+<p>If the database predates this tree, run the appropriate legacy scripts in order as documented in <code>README.md</code> (e.g. <code>migrate.php</code>, <code>migrate_v3.php</code>, <code>migrate_wim.php</code>, …). A brand-new install from <code>setup.php</code> does <strong>not</strong> require <code>migrate.php</code> / <code>migrate_v3.php</code> if all objects in <code>setup.php</code> match production needs.</p>
+
+<h2>6. Verification &amp; tests (this build)</h2>
+<h3>6.1 Automated PHP syntax validation</h3>
+<p>
+  All <code>jvvnl/**/*.php</code> files were passed through <code>php -l</code> (lint). Result: <strong>0 failures</strong> among <strong>57</strong> PHP source files.
+  Raw log path (project root): <code>TEST_RESULTS_PHP_LINT.txt</code>.
+</p>
+
+<h3>6.2 Recommended manual smoke tests</h3>
+<table>
+  <tr><th>Area</th><th>Check</th></tr>
+  <tr><td>Auth</td><td>Login, logout, role redirect (cashier → cashier panel).</td></tr>
+  <tr><td>Cash memo</td><td>Create pending memo, budget AJAX, provisional, disburse (cashier).</td></tr>
+  <tr><td>WIM</td><td>New WIM, list, approve/issue, print; optional PDF upload if column present.</td></tr>
+  <tr><td>Admin</td><td>Backup, query editor read-only query, Line Estimator save + history after migration.</td></tr>
+</table>
+
+<h2>7. Database objects (overview)</h2>
+<p>Core tables include: <code>users</code>, <code>subdivisions</code>, <code>budget_heads</code>, <code>budget_allotments</code>, <code>cash_memos</code>, <code>memo_budget_lines</code>, <code>contractor_payment_memos</code>, <code>audit_log</code>, <code>attendance_records</code>, <code>app_settings</code>, <code>wim_memos</code>, <code>vm_estimates</code> (admin estimator).</p>
+
+<h2>8. Risks &amp; constraints</h2>
+<ul>
+  <li><strong>LAN-only assumption:</strong> HTTPS optional; follow <code>README_HTTPS.txt</code> if TLS required.</li>
+  <li><strong>Default passwords</strong> must be rotated before production.</li>
+  <li><strong>Admin query editor</strong> can alter data — restrict to trusted admins.</li>
+  <li><strong>MySQL port</strong> must match XAMPP <code>my.ini</code> and <code>DB_PORT</code> in <code>config/db.php</code>.</li>
+</ul>
+
+<h2>9. Appendix — File references</h2>
+<ul>
+  <li><code>README.md</code> — installation, roles, folder layout.</li>
+  <li><code>jvvnl/config/db.php</code> — connection constants.</li>
+  <li><code>jvvnl/setup.php</code> — primary schema + seeds.</li>
+  <li><code>jvvnl/complete_post_setup.php</code> — WIM + Line Estimator follow-on (idempotent).</li>
+</ul>
+
+<div class="sig">
+  <strong>Prepared for:</strong> JVVNL / AO Office, Jhalawar — deployment and records.<br>
+  <strong>Engineering / implementation note:</strong> Portal footer and WIM ledger column document build provenance as per office policy; query-only fields are exposed through the admin SQL editor for audit.
+</div>
+
+</body>
+</html>

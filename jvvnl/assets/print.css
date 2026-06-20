@@ -1,0 +1,9 @@
+/* Print CSS for Cash Memo */
+@media print {
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Times New Roman', serif; font-size: 11pt; color: #000; background: #fff; }
+  .no-print, .sidebar, .topbar, .main-content > *:not(.print-area) { display: none !important; }
+  .print-area { display: block !important; }
+  .main-content { margin: 0; padding: 0; }
+  @page { size: A4; margin: 15mm 18mm; }
+}
